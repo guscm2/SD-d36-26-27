@@ -1,11 +1,11 @@
-# Client–server protocol (draft)
+# Client–server protocol
  
-SD project, task orchestration. To be reviewed by the group.
+SD project, task orchestration.
  
 ## Conventions
  
 - One TCP connection per client. All numbers are written with `DataOutputStream` (big-endian).
--`str` = a string written with `writeUTF` (at most 65 535 bytes).
+- `str` = a string written with `writeUTF` (at most 65 535 bytes).
 - `strlist` = `int count` + `count` × `str`.
  
 ## Frame
@@ -74,7 +74,6 @@ A node's ID is its position, starting at 0. It may only depend on lower IDs, whi
 - BLOCKED is sent when a task first has a step waiting for tokens. RESUMED is sent when it has none left waiting. The pair may repeat.
 - Replies can arrive in any order, so the client matches them by tag.
  
-## To decide
  
 ## Decisions
 
@@ -83,8 +82,8 @@ A node's ID is its position, starting at 0. It may only depend on lower IDs, whi
 - If an agent connection fails, the step is retried, up to 3 attempts in total, then the task gets ERROR 8. Agents keep no state, so repeating a step is safe (at least once). Its tokens are charged only once.
 - If the last agent of a type is removed, tasks that still need that type get ERROR 6.
 - A user may be logged in on more than one connection. Token use is shared, but STATUS lists only the tasks submitted on that connection.
- - If a client does not read its replies and more than 10 000 messages or 64 MiB pile up, the server closes its connection.
- - While an agent is unreachable, the server tries to reconnect every second. Its steps go back to the queue and wait.
+- If a client does not read its replies and more than 10 000 messages or 64 MiB pile up, the server closes its connection.
+- While an agent is unreachable, the server tries to reconnect every second. Its steps go back to the queue and wait.
 - The agent never answers if a string of its output exceeds 65 535 bytes. The server checks this first and answers ERROR 8.
 - If the joined input of a step exceeds about 16 MiB, the task gets ERROR 8.
 - A step pays its tokens when its inputs are ready, before it waits for an agent. Tokens are not returned if the task fails.
