@@ -5,7 +5,7 @@ SD project, task orchestration. To be reviewed by the group.
 ## Conventions
  
 - One TCP connection per client. All numbers are written with `DataOutputStream` (big-endian).
-- `str` = `int length` + that many UTF-8 bytes.
+-`str` = a string written with `writeUTF` (at most 65 535 bytes).
 - `strlist` = `int count` + `count` × `str`.
  
 ## Frame
@@ -29,8 +29,9 @@ SD project, task orchestration. To be reviewed by the group.
 | 6 | REMOVE_AGENT | str host, int port | OK, once running RPCs finish |
 | 7 | NEW_WINDOW | byte scope (0 user, 1 institution), str name | OK |
 | 8 | SYSTEM_STATUS | empty | SYSTEM_REPLY |
+| 9 | ADD_RELAY | str host, int port | OK |
  
-Codes 5 to 8 are for the administrator only. The administrator uses LOGIN with an account configured on the server.
+Codes 5 to 9 are for the administrator only. The administrator uses LOGIN with an account configured on the server.
  
 ## Replies (server to client)
  
@@ -75,7 +76,40 @@ A node's ID is its position, starting at 0. It may only depend on lower IDs, whi
  
 ## To decide
  
-- Maximum accepted payload size.
-- What happens to a user's running tasks if the connection closes.
-- Whether to retry a step when an agent connection fails.
- 
+## Decisions
+
+- Maximum payload: 16 MiB. A frame with a negative or larger length closes the connection, since the stream can no longer be trusted. A task whose result would not fit gets ERROR 8.
+- If a connection closes, its tasks are cancelled: no new steps start, and the output of running RPCs is discarded.
+- If an agent connection fails, the step is retried, up to 3 attempts in total, then the task gets ERROR 8. Agents keep no state, so repeating a step is safe (at least once). Its tokens are charged only once.
+- If the last agent of a type is removed, tasks that still need that type get ERROR 6.
+- A user may be logged in on more than one connection. Token use is shared, but STATUS lists only the tasks submitted on that connection.
+ - If a client does not read its replies and more than 10 000 messages or 64 MiB pile up, the server closes its connection.
+ - While an agent is unreachable, the server tries to reconnect every second. Its steps go back to the queue and wait.
+- The agent never answers if a string of its output exceeds 65 535 bytes. The server checks this first and answers ERROR 8.
+- If the joined input of a step exceeds about 16 MiB, the task gets ERROR 8.
+- A step pays its tokens when its inputs are ready, before it waits for an agent. Tokens are not returned if the task fails.
+- Steps waiting for tokens are released in order of arrival. A step that still does not fit does not hold back the others.
+- The administrator cannot submit tasks, since that account belongs to no institution.
+- While an agent is being removed, SYSTEM_STATUS still lists it, and its address cannot be registered again until the removal completes.
+- A request with an unknown type closes the connection.
+
+## Server–relay protocol
+
+A relay runs on a machine that hosts agents. It uses the same frame format, with tag 0. Each connection serves one connection to one agent, one request at a time.
+
+| Code | Name | Payload |
+|---|---|---|
+| 1 | OPEN | str type, int agentPort |
+| 2 | CALL | int n, n × int freedRun, int run, int step, int localReaders, byte wantData, int parts, then each part |
+| 10 | OK | empty (reply to OPEN) |
+| 11 | OUTPUT | int size, byte hasData, then a strlist if hasData is 1 |
+| 12 | MISSING | empty: a stored input is gone |
+| 13 | TOO_LONG | empty: a string would exceed the agent's limit |
+| 14 | TOO_LARGE | empty: the output exceeds the maximum payload |
+
+A part is byte 0 and a strlist, or byte 1 and an int: the step whose stored output is the input.
+
+- If localReaders is above 0, the relay keeps the output until that many steps have read it.
+- freedRun lists task runs whose stored data can be deleted.
+- If the agent fails, the relay closes the connection.
+- If stored data is lost, the task restarts without locality. Steps already paid are not charged again.
