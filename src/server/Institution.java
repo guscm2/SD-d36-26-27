@@ -29,8 +29,9 @@ public class Institution {
             // uma etapa repetida ja foi paga
             if (step.task.isPaid(step) || tryCharge(step))
                 return true;
-            blocked.addLast(step);
-            step.task.stepBlocked(step);
+            // se a tarefa entretanto acabou, nao vale a pena guardar a etapa
+            if (step.task.stepBlocked(step))
+                blocked.addLast(step);
             return false;
         } finally {
             lock.unlock();
@@ -59,6 +60,21 @@ public class Institution {
             lock.unlock();
         }
         launch(released);
+    }
+
+    /** Esquece as etapas desta tarefa que ja nao vao ser executadas. */
+    public void removeCancelled(Task task) {
+        lock.lock();
+        try {
+            int count = blocked.size();
+            for (int i = 0; i < count; i++) {
+                Step step = blocked.removeFirst();
+                if (step.task != task || !task.isCancelled(step))
+                    blocked.addLast(step);   // uma volta completa mantem a ordem
+            }
+        } finally {
+            lock.unlock();
+        }
     }
 
     /** Consumo atual do utilizador e da instituicao, lidos no mesmo instante. */

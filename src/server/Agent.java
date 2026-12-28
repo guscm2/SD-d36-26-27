@@ -1,10 +1,8 @@
 package server;
 
 import common.Protocol;
-
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -26,8 +24,15 @@ public class Agent {
 
     private final Lock lock = new ReentrantLock();
     private int running = 0;     // RPCs em curso
+    private int links = 0;       // threads com ligacao ao agente
     private int threads;         // threads que ainda nao acabaram
     private Runnable onRemoved;
+
+    // arranque: as threads esperam umas pelas outras, como numa barreira
+    private final Condition started = lock.newCondition();
+    private int connecting;          // threads que ainda estao a ligar-se
+    private boolean failed = false;  // alguma nao conseguiu
+    private boolean ready = false;   // ja se sabe se o agente ficou registado
 
     public Agent(String type, String host, int port, int capacity, Machine machine, StepQueue queue) {
         this.type = type;
@@ -37,27 +42,69 @@ public class Agent {
         this.machine = machine;
         this.queue = queue;
         this.threads = capacity;
+        this.connecting = capacity;
     }
 
-    /** Abre todas as ligacoes e so depois lanca as threads. */
-    public void start() throws IOException {
-        List<AgentLink> links = new ArrayList<>();
-        try {
-            for (int i = 0; i < capacity; i++) {
-                AgentLink link = machine == null
-                        ? new DirectLink(type, host, port)
-                        : new RelayLink(type, port, machine);
-                link.connect();
-                links.add(link);
-            }
-        } catch (IOException e) {
-            for (AgentLink link : links)
-                link.close();
-            throw e;
+    /**
+     * Nao espera: cada thread abre a sua propria ligacao, e so ela escreve
+     * nesse socket. A ultima a acabar chama onConnected ou onFailed.
+     */
+    public void start(Runnable onConnected, Runnable onFailed) {
+        for (int i = 0; i < capacity; i++) {
+            AgentLink link = machine == null
+                    ? new DirectLink(type, host, port)
+                    : new RelayLink(type, port, machine);
+            new Thread(() -> {
+                try {
+                    if (connectAll(link, onConnected, onFailed))
+                        work(link);
+                    else
+                        link.close();
+                } catch (InterruptedException e) {
+                    link.close();
+                }
+            }).start();
         }
-        queue.agentAdded(this);
-        for (AgentLink link : links)
-            new Thread(() -> work(link)).start();
+    }
+
+    /** Liga-se e espera pelas outras threads. Verdade se todas conseguiram. */
+    private boolean connectAll(AgentLink link, Runnable onConnected, Runnable onFailed)
+            throws InterruptedException {
+        boolean ok = reconnect(link);   // fora do lock: pode demorar
+        boolean last;
+        boolean success;
+        lock.lock();
+        try {
+            if (ok)
+                links++;
+            else
+                failed = true;
+            connecting--;
+            last = connecting == 0;
+            while (!last && !ready)
+                started.await();
+            success = !failed;
+        } finally {
+            lock.unlock();
+        }
+        if (!last)
+            return success;
+
+        // fora do lock: a fila e os callbacks tem os seus
+        if (success) {
+            queue.agentAdded(this);
+            onConnected.run();
+        } else {
+            onFailed.run();
+        }
+        lock.lock();
+        try {
+            ready = true;
+            started.signalAll();   // todas tem mesmo de acordar
+        } finally {
+            lock.unlock();
+        }
+        return success;
     }
 
     /** Nao espera: onRemoved e chamado quando acabar o ultimo RPC em curso. */
@@ -85,6 +132,16 @@ public class Agent {
         }
     }
 
+    /** Quantas ligacoes estao ativas. Zero: o agente esta em baixo. */
+    public int links() {
+        lock.lock();
+        try {
+            return links;
+        } finally {
+            lock.unlock();
+        }
+    }
+
     private void work(AgentLink link) {
         boolean up = true;
         try {
@@ -96,7 +153,7 @@ public class Agent {
                     threadDown();
                     while (!isRemoving() && !reconnect(link))
                         Thread.sleep(RECONNECT_MS);
-                    queue.threadUp(this);
+                    threadUp();
                     up = true;
                 }
                 step = queue.take(this);
@@ -111,7 +168,13 @@ public class Agent {
         }
     }
 
+    private void threadUp() {
+        addLinks(1);
+        queue.threadUp(this);
+    }
+
     private void threadDown() {
+        addLinks(-1);
         for (Step step : queue.threadDown(this))
             step.task.undeliverable(step);
     }
@@ -167,6 +230,15 @@ public class Agent {
         lock.lock();
         try {
             running += delta;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void addLinks(int delta) {
+        lock.lock();
+        try {
+            links += delta;
         } finally {
             lock.unlock();
         }

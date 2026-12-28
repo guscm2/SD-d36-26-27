@@ -43,9 +43,11 @@ Codes 5 to 9 are for the administrator only. The administrator uses LOGIN with a
 | 23 | BLOCKED | empty |
 | 24 | RESUMED | empty |
 | 25 | STATUS_REPLY | int used, int LC, int instUsed, int LI, int n, then n × (int submitTag, byte state, int stepsDone, int stepsTotal) |
-| 26 | SYSTEM_REPLY | int n, then n × (str type, str host, int port, int capacity, int running, byte removing) |
+| 26 | SYSTEM_REPLY | int n, then n × (str type, str host, int port, int capacity, int running, int links, byte removing) |
  
 Task state: 0 running, 1 blocked on tokens.
+
+In SYSTEM_REPLY, `links` is the number of open connections to the agent. 0 means the agent is unreachable.
  
 ## Error codes
  
@@ -112,3 +114,6 @@ A part is byte 0 and a strlist, or byte 1 and an int: the step whose stored outp
 - freedRun lists task runs whose stored data can be deleted.
 - If the agent fails, the relay closes the connection.
 - If stored data is lost, the task restarts without locality. Steps already paid are not charged again.
+- A SUBMIT whose tag belongs to a running task closes the connection, since an ERROR with that tag would look like the reply to the first task.
+- ADD_AGENT and ADD_RELAY do not block other requests on the connection. Each agent thread opens its own connection, and the reply is sent once every attempt has finished: OK if all succeeded, ERROR 8 otherwise.
+- When a task ends, its steps waiting for tokens are discarded.

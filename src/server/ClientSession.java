@@ -159,15 +159,18 @@ public class ClientSession {
                 String host = in.readUTF();
                 int port = in.readInt();
                 int capacity = in.readInt();
-                agents.add(type, host, port, capacity);
-                send(frame.tag, Protocol.OK, Payload.EMPTY);
+                // a resposta so segue quando todas as ligacoes estiverem abertas
+                agents.add(type, host, port, capacity,
+                        () -> send(frame.tag, Protocol.OK, Payload.EMPTY),
+                        () -> sendError(frame.tag, Protocol.AGENT_FAILURE, "cannot connect to agent"));
                 break;
             case Protocol.ADD_RELAY:
                 requireAdmin();
                 String relayHost = in.readUTF();
                 int relayPort = in.readInt();
-                agents.addRelay(relayHost, relayPort);
-                send(frame.tag, Protocol.OK, Payload.EMPTY);
+                agents.addRelay(relayHost, relayPort,
+                        () -> send(frame.tag, Protocol.OK, Payload.EMPTY),
+                        () -> sendError(frame.tag, Protocol.AGENT_FAILURE, "cannot connect to relay"));
                 break;
             case Protocol.NEW_WINDOW:
                 requireAdmin();
@@ -217,6 +220,9 @@ public class ClientSession {
         Task task = new Task(this, user, tag, graph, input);
         lock.lock();
         try {
+            // um ERROR com esta tag parecia ser a resposta da primeira tarefa
+            if (tasks.containsKey(tag))
+                throw new IOException("tag already in use: " + tag);
             tasks.put(tag, task);
         } finally {
             lock.unlock();
@@ -246,7 +252,10 @@ public class ClientSession {
         List<Task> running;
         lock.lock();
         try {
-            running = new ArrayList<>(tasks.values());
+            running = new ArrayList<>();
+            for (Task task : tasks.values())
+                if (task.user == user)
+                    running.add(task);
         } finally {
             lock.unlock();
         }
@@ -273,6 +282,7 @@ public class ClientSession {
                 out.writeInt(agent.port);
                 out.writeInt(agent.capacity);
                 out.writeInt(agent.running());
+                out.writeInt(agent.links());
                 out.writeByte(agent.isRemoving() ? 1 : 0);
             }
         }));

@@ -2,7 +2,6 @@ package common;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 public class TaskGraph {
@@ -39,9 +38,11 @@ public class TaskGraph {
         boolean[] booleans = new boolean[nodes.size()];
         for (Node n : this.nodes) {
             if (j > 0 && n.deps.length == 0) throw new IllegalArgumentException("Node without dependencies");
-            if (Arrays.stream(n.deps).distinct().count() != n.deps.length) throw new IllegalArgumentException("Repeated Dependencies");
+            boolean[] seen = new boolean[nodes.size()];
             for (int i : n.deps) {
                 if (i < 0 || i > nodes.size() - 1 || i >= j ) throw new IllegalArgumentException("Dependency cant exist");
+                if (seen[i]) throw new IllegalArgumentException("Repeated Dependencies");
+                seen[i] = true;
                 booleans[i] = true;
             }
             j++;

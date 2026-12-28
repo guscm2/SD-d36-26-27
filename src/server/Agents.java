@@ -1,7 +1,6 @@
 package server;
 
 import common.Protocol;
-
 import java.io.IOException;
 import java.net.Socket;
 import java.util.ArrayList;
@@ -18,7 +17,9 @@ public class Agents {
     private final Map<String, StepQueue> queues = new HashMap<>();   // por tipo
     private final Map<String, Machine> machines = new HashMap<>();   // com relay, por host
 
-    public void add(String type, String host, int port, int capacity) throws RequestException {
+    /** Nao espera: e chamado onAdded ou onFailed quando se souber o resultado. */
+    public void add(String type, String host, int port, int capacity,
+                    Runnable onAdded, Runnable onFailed) throws RequestException {
         if (port < 1 || port > 65535 || capacity < 1)
             throw new RequestException(Protocol.NOT_ALLOWED, "invalid port or capacity");
 
@@ -39,41 +40,49 @@ public class Agents {
             lock.unlock();
         }
 
-        // ligar pode demorar, por isso e feito fora do lock
-        boolean connected = false;
-        try {
-            agent.start();
-            connected = true;
-        } catch (IOException e) {
-            throw new RequestException(Protocol.AGENT_FAILURE, "cannot connect to agent");
-        } finally {
+        agent.start(() -> {
             lock.lock();
             try {
-                if (connected)
-                    agent.connected = true;
-                else
-                    agents.remove(address);
+                agent.connected = true;
             } finally {
                 lock.unlock();
             }
-        }
+            onAdded.run();
+        }, () -> {
+            lock.lock();
+            try {
+                agents.remove(address);
+            } finally {
+                lock.unlock();
+            }
+            onFailed.run();
+        });
     }
 
-    /** Os agentes registados a partir de agora neste host usam o relay. */
-    public void addRelay(String host, int port) throws RequestException {
+    /**
+     * Os agentes registados a partir de agora neste host usam o relay. Nao
+     * espera: confirmar que o relay existe pode demorar, por isso e feito
+     * noutra thread.
+     */
+    public void addRelay(String host, int port, Runnable onAdded, Runnable onFailed)
+            throws RequestException {
         if (port < 1 || port > 65535)
             throw new RequestException(Protocol.NOT_ALLOWED, "invalid port");
-        try {
-            new Socket(host, port).close();   // so para confirmar que existe
-        } catch (IOException e) {
-            throw new RequestException(Protocol.AGENT_FAILURE, "cannot connect to relay");
-        }
-        lock.lock();
-        try {
-            machines.put(host, new Machine(host, port));
-        } finally {
-            lock.unlock();
-        }
+        new Thread(() -> {
+            try {
+                new Socket(host, port).close();   // so para confirmar que existe
+            } catch (IOException e) {
+                onFailed.run();
+                return;
+            }
+            lock.lock();
+            try {
+                machines.put(host, new Machine(host, port));
+            } finally {
+                lock.unlock();
+            }
+            onAdded.run();
+        }).start();
     }
 
     /** Nao espera: onRemoved e chamado quando a remocao estiver completa. */

@@ -187,7 +187,17 @@ public class Main {
         System.out.println("Agentes registados: " + agents.size());
         for (AgentStatus a : agents)
             System.out.println("  " + a.type + " em " + a.host + ":" + a.port + ", " + a.running + " de "
-                    + a.capacity + " etapas em curso" + (a.removing ? ", a ser removido" : ""));
+                    + a.capacity + " etapas em curso" + state(a));
+    }
+
+    private static String state(AgentStatus a) {
+        if (a.removing)
+            return ", a ser removido";
+        if (a.links == 0)
+            return ", SEM LIGACAO";
+        if (a.links < a.capacity)
+            return ", so " + a.links + " de " + a.capacity + " ligacoes ativas";
+        return ", ligado";
     }
 
     private static void check(boolean ok, String usage) {

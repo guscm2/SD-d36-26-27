@@ -148,8 +148,9 @@ public class TaskClient implements TaskService {
             int port = in.readInt();
             int capacity = in.readInt();
             int running = in.readInt();
+            int links = in.readInt();
             boolean removing = in.readByte() == 1;
-            agents.add(new AgentStatus(type, host, port, capacity, running, removing));
+            agents.add(new AgentStatus(type, host, port, capacity, running, links, removing));
         }
         return agents;
     }

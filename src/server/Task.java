@@ -6,7 +6,6 @@ import common.PayloadWriter;
 import common.Protocol;
 import common.TaskGraph;
 import common.Wire;
-
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -135,19 +134,23 @@ public class Task {
             return;
         }
         Step first;
+        boolean hadBlocked;
         lock.lock();
         try {
             if (finished || step.run != run)
                 return;
             freeStored();
             machines = new Machine[graph.size()];
-            if (blockedSteps > 0)
+            hadBlocked = blockedSteps > 0;
+            if (hadBlocked)
                 session.send(tag, Protocol.RESUMED, Payload.EMPTY);
             blockedSteps = 0;
             first = newRun();
         } finally {
             lock.unlock();
         }
+        if (hadBlocked)
+            user.institution.removeCancelled(this);
         launch(first);
     }
 
@@ -289,15 +292,19 @@ public class Task {
         }
     }
 
-    /** Uma etapa ficou sem tokens. O cliente so e avisado na primeira. */
-    public void stepBlocked(Step step) {
+    /**
+     * Uma etapa ficou sem tokens. O cliente so e avisado na primeira. Devolve
+     * false se ja nao valer a pena executar a etapa.
+     */
+    public boolean stepBlocked(Step step) {
         lock.lock();
         try {
             if (finished || step.run != run)
-                return;
+                return false;
             blockedSteps++;
             if (blockedSteps == 1)
                 session.send(tag, Protocol.BLOCKED, Payload.EMPTY);
+            return true;
         } finally {
             lock.unlock();
         }
@@ -356,15 +363,20 @@ public class Task {
 
     /** So a primeira chamada devolve true: cada tarefa tem uma so resposta final. */
     private boolean finish() {
+        boolean hadBlocked;
         lock.lock();
         try {
             if (finished)
                 return false;
             finished = true;
+            hadBlocked = blockedSteps > 0;
             freeStored();
         } finally {
             lock.unlock();
         }
+        // fora do lock da tarefa: a instituicao tem o seu
+        if (hadBlocked)
+            user.institution.removeCancelled(this);
         session.taskFinished(tag, this);
         return true;
     }
