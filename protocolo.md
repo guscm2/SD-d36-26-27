@@ -43,11 +43,17 @@ Codes 5 to 9 are for the administrator only. The administrator uses LOGIN with a
 | 23 | BLOCKED | empty |
 | 24 | RESUMED | empty |
 | 25 | STATUS_REPLY | int used, int LC, int instUsed, int LI, int n, then n × (int submitTag, byte state, int stepsDone, int stepsTotal) |
-| 26 | SYSTEM_REPLY | int n, then n × (str type, str host, int port, int capacity, int running, int links, byte removing) |
+| 26 | SYSTEM_REPLY | int n, then n × (str type, str host, int port, int capacity, int running, int links, byte removing), then the queues and the consumption, see below |
  
 Task state: 0 running, 1 blocked on tokens.
 
 In SYSTEM_REPLY, `links` is the number of open connections to the agent. 0 means the agent is unreachable.
+
+After the agents, SYSTEM_REPLY has:
+
+- `int q`, then q × (str type, int waiting): paid steps waiting for a free agent of each type.
+- `int LC`, `int LI`.
+- `int i`, then i × (str name, int used, int blockedSteps, int u, then u × (str name, int used, int tasks)): each institution and its users. `tasks` counts unfinished tasks on all of the user's connections.
  
 ## Error codes
  
@@ -62,6 +68,7 @@ In SYSTEM_REPLY, `links` is the number of open connections to the agent. 0 means
 | 7 | Step cost exceeds a token limit |
 | 8 | Agent failure |
 | 9 | Unknown agent, user or institution |
+| 10 | Too many unfinished tasks on this connection |
  
 ## Graph
  
@@ -93,6 +100,11 @@ A node's ID is its position, starting at 0. It may only depend on lower IDs, whi
 - The administrator cannot submit tasks, since that account belongs to no institution.
 - While an agent is being removed, SYSTEM_STATUS still lists it, and its address cannot be registered again until the removal completes.
 - A request with an unknown type closes the connection.
+- A SUBMIT whose tag belongs to a running task closes the connection, since an ERROR with that tag would look like the reply to the first task.
+- ADD_AGENT and ADD_RELAY do not block other requests on the connection. Each agent thread opens its own connection, and the reply is sent once every attempt has finished: OK if all succeeded, ERROR 8 otherwise.
+- When a task ends, its steps waiting for tokens are discarded.
+- A connection may have at most 10 000 unfinished tasks, whose requests add up to at most 64 MiB. A SUBMIT beyond that gets ERROR 10. Otherwise tasks waiting for tokens could fill the server's memory.
+- The capacity given in ADD_AGENT must not exceed the agent's own N. This is an assumption: the server does not check it. The extra connections would open, but the agent would never read from them, and their steps would wait forever. There is no timeout, since a slow step looks the same as a stuck one.
 
 ## Server–relay protocol
 
@@ -114,6 +126,3 @@ A part is byte 0 and a strlist, or byte 1 and an int: the step whose stored outp
 - freedRun lists task runs whose stored data can be deleted.
 - If the agent fails, the relay closes the connection.
 - If stored data is lost, the task restarts without locality. Steps already paid are not charged again.
-- A SUBMIT whose tag belongs to a running task closes the connection, since an ERROR with that tag would look like the reply to the first task.
-- ADD_AGENT and ADD_RELAY do not block other requests on the connection. Each agent thread opens its own connection, and the reply is sent once every attempt has finished: OK if all succeeded, ERROR 8 otherwise.
-- When a task ends, its steps waiting for tokens are discarded.

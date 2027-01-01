@@ -9,6 +9,8 @@ public class User {
 
     // consumo na janela atual: protegido pelo lock da instituicao
     int used = 0;
+    // tarefas em curso, em todas as ligacoes: protegido pelo mesmo lock
+    int tasks = 0;
 
     public User(String name, String password, Institution institution, boolean admin) {
         this.name = name;

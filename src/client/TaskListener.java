@@ -5,6 +5,10 @@ package client;
  * esta a espera no submit.
  */
 public interface TaskListener {
+    /** O numero com que a tarefa aparece em UserStatus. */
+    default void submitted(int submitTag) {
+    }
+
     void blocked();
     void resumed();
 }

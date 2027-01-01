@@ -18,6 +18,7 @@ public class Task {
     private static int lastRun = 0;
 
     public final User user;
+    public final int size;                       // bytes do pedido
     private final ClientSession session;
     private final int tag;
     private final TaskGraph graph;
@@ -38,8 +39,9 @@ public class Task {
     private int blockedSteps = 0;                // etapas a espera de tokens
     private boolean finished = false;
 
-    public Task(ClientSession session, User user, int tag, TaskGraph graph, List<String> input) {
+    public Task(ClientSession session, User user, int tag, TaskGraph graph, List<String> input, int size) {
         this.user = user;
+        this.size = size;
         this.session = session;
         this.tag = tag;
         this.graph = graph;

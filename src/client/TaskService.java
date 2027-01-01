@@ -41,7 +41,7 @@ public interface TaskService extends AutoCloseable {
     void newInstitutionWindow(String institution)
             throws IOException, ServiceException, InterruptedException;
 
-    List<AgentStatus> systemStatus()
+    SystemStatus systemStatus()
             throws IOException, ServiceException, InterruptedException;
 
     @Override

@@ -23,6 +23,9 @@ public class ClientSession {
     // um cliente que deixe acumular mais do que isto e desligado
     private static final int MAX_QUEUED_FRAMES = 10_000;
     private static final long MAX_QUEUED_BYTES = 4L * Frame.MAX_PAYLOAD;
+    // tarefas por acabar: acima disto, as novas sao recusadas
+    private static final int MAX_PENDING_TASKS = 10_000;
+    private static final long MAX_PENDING_BYTES = 4L * Frame.MAX_PAYLOAD;
 
     private final TaggedConnection conn;
     private final Accounts accounts;
@@ -34,6 +37,7 @@ public class ClientSession {
     private final Queue<Frame> queue = new ArrayDeque<>();
     private long queuedBytes = 0;
     private final Map<Integer, Task> tasks = new HashMap<>();   // em curso, por tag
+    private long pendingBytes = 0;   // tamanho dos pedidos dessas tarefas
     private boolean closed = false;
 
     // so e usado pela thread que le
@@ -148,7 +152,7 @@ public class ClientSession {
 
         switch (frame.type) {
             case Protocol.SUBMIT:
-                submit(frame.tag, in);
+                submit(frame.tag, in, frame.payload.length);
                 break;
             case Protocol.STATUS:
                 sendStatus(frame.tag);
@@ -204,7 +208,7 @@ public class ClientSession {
     }
 
     /** So poe a tarefa a andar: a resposta segue quando ela acabar. */
-    private void submit(int tag, PayloadReader in) throws IOException, RequestException {
+    private void submit(int tag, PayloadReader in, int size) throws IOException, RequestException {
         if (user.admin)
             throw new RequestException(Protocol.NOT_ALLOWED, "the administrator cannot submit tasks");
         TaskGraph graph;
@@ -217,16 +221,21 @@ public class ClientSession {
         // uma etapa destas nunca caberia em nenhuma janela
         if (limits.stepCost > limits.userLimit || limits.stepCost > limits.institutionLimit)
             throw new RequestException(Protocol.COST_EXCEEDS_LIMIT, "step cost exceeds a token limit");
-        Task task = new Task(this, user, tag, graph, input);
+        Task task = new Task(this, user, tag, graph, input, size);
         lock.lock();
         try {
             // um ERROR com esta tag parecia ser a resposta da primeira tarefa
             if (tasks.containsKey(tag))
                 throw new IOException("tag already in use: " + tag);
+            // as tarefas bloqueadas ocupam memoria ate haver tokens
+            if (tasks.size() >= MAX_PENDING_TASKS || pendingBytes + size > MAX_PENDING_BYTES)
+                throw new RequestException(Protocol.TOO_MANY_TASKS, "too many unfinished tasks");
             tasks.put(tag, task);
+            pendingBytes += size;
         } finally {
             lock.unlock();
         }
+        user.institution.taskStarted(user);
         try {
             task.start(agents);
         } catch (RequestException e) {
@@ -239,11 +248,15 @@ public class ClientSession {
     public void taskFinished(int tag, Task task) {
         lock.lock();
         try {
-            if (tasks.get(tag) == task)
-                tasks.remove(tag);
+            if (tasks.get(tag) != task)
+                return;
+            tasks.remove(tag);
+            pendingBytes -= task.size;
         } finally {
             lock.unlock();
         }
+        // fora do lock: a instituicao tem o seu
+        task.user.institution.taskFinished(task.user);
     }
 
     private void sendStatus(int tag) throws IOException, RequestException {
@@ -285,6 +298,10 @@ public class ClientSession {
                 out.writeInt(agent.links());
                 out.writeByte(agent.isRemoving() ? 1 : 0);
             }
+            agents.writeQueues(out);
+            out.writeInt(limits.userLimit);
+            out.writeInt(limits.institutionLimit);
+            accounts.writeStatus(out);
         }));
     }
 

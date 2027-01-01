@@ -52,6 +52,8 @@ public class TaskClient implements TaskService {
             Wire.writeStrList(out, input);
         });
         int tag = newTag();
+        if (listener != null)
+            listener.submitted(tag);
         demux.send(tag, Protocol.SUBMIT, payload);
 
         // podem chegar varios avisos antes da resposta final
@@ -137,7 +139,7 @@ public class TaskClient implements TaskService {
     }
 
     @Override
-    public List<AgentStatus> systemStatus()
+    public SystemStatus systemStatus()
             throws IOException, ServiceException, InterruptedException {
         PayloadReader in = call(Protocol.SYSTEM_STATUS, Payload.EMPTY, Protocol.SYSTEM_REPLY);
         int count = in.readInt();
@@ -152,7 +154,34 @@ public class TaskClient implements TaskService {
             boolean removing = in.readByte() == 1;
             agents.add(new AgentStatus(type, host, port, capacity, running, links, removing));
         }
-        return agents;
+        List<SystemStatus.Queue> queues = new ArrayList<>();
+        int queueCount = in.readInt();
+        for (int i = 0; i < queueCount; i++) {
+            String type = in.readUTF();
+            queues.add(new SystemStatus.Queue(type, in.readInt()));
+        }
+        int userLimit = in.readInt();
+        int institutionLimit = in.readInt();
+        List<SystemStatus.Institution> institutions = new ArrayList<>();
+        int institutionCount = in.readInt();
+        for (int i = 0; i < institutionCount; i++)
+            institutions.add(readInstitution(in));
+        return new SystemStatus(agents, queues, userLimit, institutionLimit, institutions);
+    }
+
+    private static SystemStatus.Institution readInstitution(PayloadReader in) throws IOException {
+        String name = in.readUTF();
+        int used = in.readInt();
+        int blockedSteps = in.readInt();
+        int count = in.readInt();
+        List<SystemStatus.User> users = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            String user = in.readUTF();
+            int userUsed = in.readInt();
+            int tasks = in.readInt();
+            users.add(new SystemStatus.User(user, userUsed, tasks));
+        }
+        return new SystemStatus.Institution(name, used, blockedSteps, users);
     }
 
     @Override

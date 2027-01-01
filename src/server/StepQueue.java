@@ -57,6 +57,19 @@ public class StepQueue {
         }
     }
 
+    /** Etapas ja pagas, a espera de um agente livre. */
+    public int waiting() {
+        lock.lock();
+        try {
+            int count = anywhere.size();
+            for (Group group : groups.values())
+                count += group.pinned.size();
+            return count;
+        } finally {
+            lock.unlock();
+        }
+    }
+
     /** As maquinas com relay onde este tipo de etapa pode correr. */
     public List<Machine> machines() {
         lock.lock();

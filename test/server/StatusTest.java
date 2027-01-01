@@ -120,7 +120,7 @@ public class StatusTest {
     }
 
     static AgentStatus agente(TaskClient admin, int porto) throws Exception {
-        for (AgentStatus a : admin.systemStatus())
+        for (AgentStatus a : admin.systemStatus().agents)
             if (a.port == porto) return a;
         return null;
     }

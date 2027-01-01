@@ -2,6 +2,7 @@ package ui;
 
 import client.AgentStatus;
 import client.ServiceException;
+import client.SystemStatus;
 import client.TaskClient;
 import client.TaskListener;
 import client.TaskService;
@@ -27,12 +28,11 @@ public class Main {
               relay <host> <porto>               usa o relay dessa maquina nos proximos agentes
               janela cliente <nome>              nova janela de um cliente
               janela instituicao <nome>          nova janela de uma instituicao
-              sistema                            agentes registados
+              sistema                            agentes, filas e consumo
             Outros:
               ajuda, sair""";
 
     private final TaskService service;
-    private int lastTask = 0;   // so usado pela thread que le o teclado
 
     private Main(TaskService service) {
         this.service = service;
@@ -142,24 +142,49 @@ public class Main {
             if (!s.isEmpty())
                 input.add(s);
 
-        lastTask++;
-        String prefix = "[tarefa " + lastTask + "] ";
-        System.out.println(prefix + "submetida, com " + graph.size() + " etapas");
-        TaskListener listener = new TaskListener() {
-            @Override
-            public void blocked() {
-                System.out.println(prefix + "bloqueada por falta de tokens");
-            }
+        new Submission(graph, input).start();
+    }
 
-            @Override
-            public void resumed() {
-                System.out.println(prefix + "retomada");
+    /** Uma tarefa submetida. Os avisos chegam nesta mesma thread. */
+    private class Submission extends Thread implements TaskListener {
+        private final TaskGraph graph;
+        private final List<String> input;
+        private String prefix = "";
+
+        Submission(TaskGraph graph, List<String> input) {
+            this.graph = graph;
+            this.input = input;
+        }
+
+        @Override
+        public void run() {
+            try {
+                List<String> output = service.submit(graph, input, this);
+                System.out.println(prefix + "resultado: " + output);
+            } catch (ServiceException | IOException | InterruptedException e) {
+                // so aqui se sabe o prefixo
+                attempt(prefix, () -> {
+                    throw e;
+                });
             }
-        };
-        new Thread(() -> attempt(prefix, () -> {
-            List<String> output = service.submit(graph, input, listener);
-            System.out.println(prefix + "resultado: " + output);
-        })).start();
+        }
+
+        // o mesmo numero que aparece no comando "estado"
+        @Override
+        public void submitted(int submitTag) {
+            prefix = "[tarefa " + submitTag + "] ";
+            System.out.println(prefix + "submetida, com " + graph.size() + " etapas");
+        }
+
+        @Override
+        public void blocked() {
+            System.out.println(prefix + "bloqueada por falta de tokens");
+        }
+
+        @Override
+        public void resumed() {
+            System.out.println(prefix + "retomada");
+        }
     }
 
     /** Tambem noutra thread: so acaba quando terminarem os RPCs em curso. */
@@ -178,16 +203,26 @@ public class Main {
         System.out.println("Consumo da instituicao: " + s.institutionUsed + " de " + s.institutionLimit);
         System.out.println("Tarefas em curso: " + s.tasks.size());
         for (UserStatus.Task t : s.tasks)
-            System.out.println("  pedido " + t.submitTag + ": " + t.stepsDone + " de " + t.stepsTotal
+            System.out.println("  tarefa " + t.submitTag + ": " + t.stepsDone + " de " + t.stepsTotal
                     + " etapas" + (t.blocked ? ", bloqueada" : ""));
     }
 
     private void showSystem() throws IOException, ServiceException, InterruptedException {
-        List<AgentStatus> agents = service.systemStatus();
-        System.out.println("Agentes registados: " + agents.size());
-        for (AgentStatus a : agents)
+        SystemStatus s = service.systemStatus();
+        System.out.println("Agentes registados: " + s.agents.size());
+        for (AgentStatus a : s.agents)
             System.out.println("  " + a.type + " em " + a.host + ":" + a.port + ", " + a.running + " de "
                     + a.capacity + " etapas em curso" + state(a));
+        for (SystemStatus.Queue q : s.queues)
+            if (q.waiting > 0)
+                System.out.println("Etapas " + q.type + " a espera de agente: " + q.waiting);
+        for (SystemStatus.Institution i : s.institutions) {
+            System.out.println("Instituicao " + i.name + ": " + i.used + " de " + s.institutionLimit
+                    + " tokens, " + i.blockedSteps + " etapas bloqueadas");
+            for (SystemStatus.User u : i.users)
+                System.out.println("  " + u.name + ": " + u.used + " de " + s.userLimit + " tokens, "
+                        + u.tasks + " tarefas em curso");
+        }
     }
 
     private static String state(AgentStatus a) {

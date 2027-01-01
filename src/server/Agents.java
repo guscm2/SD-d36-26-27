@@ -1,5 +1,6 @@
 package server;
 
+import common.PayloadWriter;
 import common.Protocol;
 import java.io.IOException;
 import java.net.Socket;
@@ -115,6 +116,23 @@ public class Agents {
             return new ArrayList<>(agents.values());
         } finally {
             lock.unlock();
+        }
+    }
+
+    /** Escreve quantas etapas esperam em cada fila, no formato de SYSTEM_REPLY. */
+    public void writeQueues(PayloadWriter out) throws IOException {
+        Map<String, StepQueue> copy;
+        lock.lock();
+        try {
+            copy = new HashMap<>(queues);
+        } finally {
+            lock.unlock();
+        }
+        // fora do lock: cada fila tem o seu
+        out.writeInt(copy.size());
+        for (Map.Entry<String, StepQueue> e : copy.entrySet()) {
+            out.writeUTF(e.getKey());
+            out.writeInt(e.getValue().waiting());
         }
     }
 

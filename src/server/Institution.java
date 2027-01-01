@@ -1,5 +1,7 @@
 package server;
 
+import common.PayloadWriter;
+import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -12,14 +14,62 @@ import java.util.concurrent.locks.ReentrantLock;
  * lock protege os dois, para as duas contas mudarem sempre em conjunto.
  */
 public class Institution {
+    private final String name;
     private final Limits limits;
 
     private final Lock lock = new ReentrantLock();
     private int used = 0;
     private final Deque<Step> blocked = new ArrayDeque<>();   // por ordem de chegada
+    private final List<User> users = new ArrayList<>();
 
-    public Institution(Limits limits) {
+    public Institution(String name, Limits limits) {
+        this.name = name;
         this.limits = limits;
+    }
+
+    public void addUser(User user) {
+        lock.lock();
+        try {
+            users.add(user);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public void taskStarted(User user) {
+        lock.lock();
+        try {
+            user.tasks++;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public void taskFinished(User user) {
+        lock.lock();
+        try {
+            user.tasks--;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Escreve o consumo e os utilizadores, no formato de SYSTEM_REPLY. */
+    public void writeStatus(PayloadWriter out) throws IOException {
+        lock.lock();
+        try {
+            out.writeUTF(name);
+            out.writeInt(used);
+            out.writeInt(blocked.size());
+            out.writeInt(users.size());
+            for (User user : users) {
+                out.writeUTF(user.name);
+                out.writeInt(user.used);
+                out.writeInt(user.tasks);
+            }
+        } finally {
+            lock.unlock();
+        }
     }
 
     /** Gasta os tokens da etapa. Se nao houver, guarda-a e devolve false. */

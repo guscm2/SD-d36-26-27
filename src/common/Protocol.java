@@ -32,7 +32,7 @@ public class Protocol {
     public static final byte COST_EXCEEDS_LIMIT = 7;
     public static final byte AGENT_FAILURE = 8;
     public static final byte UNKNOWN_NAME = 9;
-
+    public static final byte TOO_MANY_TASKS = 10;
 
     // ambito do NEW_WINDOW
     public static final byte SCOPE_USER = 0;
